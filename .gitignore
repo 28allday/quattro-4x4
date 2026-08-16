@@ -1,0 +1,5 @@
+# Working notes stay local — the public branch ships the app only.
+NOTES.md
+
+__pycache__/
+*.pyc
