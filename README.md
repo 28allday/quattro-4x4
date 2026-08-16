@@ -14,6 +14,7 @@ to the original as a PNG. Nothing is ever overwritten.
 ## Contents
 
 - [What it actually does](#what-it-actually-does)
+- [Before and after](#before-and-after)
 - [How the upscaling works](#how-the-upscaling-works)
 - [The two models](#the-two-models)
 - [Why 4× and nothing else](#why-4-and-nothing-else)
@@ -44,6 +45,28 @@ averaging, it **reconstructs** plausible detail at the larger size.
 The practical difference: edges stay crisp, textures stay textured, and
 small text often becomes readable again. A 2400 × 1600 photo becomes
 9600 × 6400 and still looks like a photograph rather than a blurry one.
+
+## Before and after
+
+Here is the difference on a real photograph — a small, ordinary JPEG of
+the sort you would find in a folder from years ago:
+
+![The source image, with the compared area marked](docs/example-source.jpg)
+
+Below, that marked area at **1:1** — the same pixels, side by side at the
+same size. The top half is the original enlarged four times the ordinary
+way, the bottom half is the same enlargement through Quattro 4x4:
+
+![The same crop, ordinary resize above and Quattro 4x4 below](docs/example-compare.jpg)
+
+Look at the engraved `24mm`, the milled ridges on the focus ring, and the
+edge of the front element. The ordinary resize has nothing to work with,
+so it smears what is there; the model reconstructs the edge and the
+texture, and the lettering becomes legible again.
+
+Both halves are exactly the same 210 × 120 region of the original blown
+up to 840 × 480 — nothing is cropped tighter or sharpened afterwards. The
+whole 4000 × 2676 upscale took under five seconds on a mid-range GPU.
 
 ## How the upscaling works
 
@@ -111,6 +134,19 @@ The Anime model is tuned for large areas of flat colour bounded by clean
 line work. Point it at a photograph and skin and foliage go waxy. Point
 the Photo model at line art and it tends to add texture where the artist
 wanted none. If in doubt, use Photo.
+
+The same 1:1 crop of a painted illustration — a 640 × 359 JPEG, the sort
+of small file you end up needing four times the size — through both:
+
+![The same illustration crop: ordinary resize, Anime model, Photo model](docs/example-anime.jpg)
+
+The ordinary resize leaves the crest, the armour and the distant ranks
+along the ship soft, because there is nothing there to sharpen. Both
+models rebuild them. The difference is the handling: the Anime model
+redraws the scene as clean shapes with hard edges and flat, calm colour,
+while the Photo model resolves the same detail but keeps the brushwork
+and the grain in the sky. Neither is wrong here — which one you want is
+what the choice is for.
 
 Both are included with the backend — there is nothing extra to download.
 
