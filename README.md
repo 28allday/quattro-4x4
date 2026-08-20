@@ -253,16 +253,25 @@ one to ask for your password.
 The last two are part of the Omarchy base install, so they are normally
 already present.
 
-The backend is not a package. The installer downloads one exact upstream
-release of
+The backend is not a package. The installer **builds the engine from
+source**: it clones
 [Real-ESRGAN-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)
-and refuses it unless its SHA-256 matches the checksum committed in this
-repository — so the binary you run is byte-for-byte the one this plugin was
-reviewed and tested with, not whatever a package happens to point at this
-week. It lands in `~/.local/share/quattro4x4/backend/`, needs no root and no
-AUR helper, and installs in seconds. If you already have
-`realesrgan-ncnn-vulkan` on your `PATH` — your own build, or the AUR
-package — the plugin uses yours and downloads nothing.
+at one exact pinned commit (submodules and all — they are fixed by that
+commit too) and compiles it on your machine, so the executable you run is
+built from source anyone can read, at the revision this plugin was reviewed
+with. The model weights are trained data — there is no source to build them
+from — so they come from upstream's release, and the installer refuses them
+unless their SHA-256 matches the checksum committed in this repository.
+Everything lands in `~/.local/share/quattro4x4/backend/`; no root beyond the
+ordinary `pacman` step for missing build tools (from `git`, `cmake`, `make`,
+`gcc`, `glslang`, `vulkan-headers` — only what you lack), and no AUR helper
+anywhere. The build takes a few minutes, once.
+
+Two escape hatches: if you already have `realesrgan-ncnn-vulkan` on your
+`PATH` — your own build, or the AUR package — the plugin uses yours and
+builds nothing; and on a box where compiling is unwelcome,
+`QUATTRO4X4_ALLOW_PREBUILT=1` opts into upstream's prebuilt release
+executable instead, verified against the same committed checksum.
 
 ## Using it
 
@@ -384,8 +393,8 @@ underneath it.
   engine.
 
 Quattro 4x4 packages these into the Omarchy shell. It does not bundle or
-modify them; the backend is downloaded from upstream's own release, pinned
-by checksum.
+modify them; the engine is built from upstream's source at a pinned commit,
+and the model weights come from upstream's own release, pinned by checksum.
 
 ## Licence
 

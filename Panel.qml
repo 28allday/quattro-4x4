@@ -662,7 +662,7 @@ Item {
             text: root.probeFailed
                   ? "The probe returned nothing readable — jq may be missing."
                   : !root.backendOk
-                  ? "Quattro 4x4 upscales with Real-ESRGAN (Vulkan, works on any GPU). Install everything fetches the exact release this plugin ships checksums for — or run the same setup yourself:"
+                  ? "Quattro 4x4 upscales with Real-ESRGAN (Vulkan, works on any GPU). Install everything builds the engine from pinned source and fetches checksum-verified model weights — or run the same setup yourself:"
                   : "The realesrgan-ncnn-vulkan binary is present but no model weights were found beside it. Running the setup below restores them:"
             color: root.foreground
             opacity: 0.7

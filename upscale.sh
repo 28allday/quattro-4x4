@@ -14,9 +14,9 @@
 #       "DIMS <w> <h> <bytes>" for the panel's size preview, or bare "DIMS"
 #       when it cannot be read. Never fails.
 #   upscale.sh install-deps
-#       Installs every missing dependency: repo packages, plus the backend as
-#       a pinned, checksum-verified upstream release (no AUR involved).
-#       Run in a terminal — sudo needs a tty.
+#       Installs every missing dependency: repo packages, plus the backend
+#       built from source at a pinned commit, with checksum-verified model
+#       weights (no AUR involved). Run in a terminal — sudo needs a tty.
 #   upscale.sh run <input> <model> <scale>
 #       Streams "PROGRESS <n>" lines, then "DONE <output-path>" or
 #       "ERROR <message>". Output lands beside the input as
@@ -46,12 +46,18 @@ REPO_DEPS=(
   "xdg-open:xdg-utils:the Open image and Open folder buttons"
 )
 # The upscaling backend. Not a package: the AUR's realesrgan-ncnn-vulkan-bin
-# is a mutable pointer (its PKGBUILD can change between review and install), so
-# instead the exact upstream release artifact is pinned here BY CONTENT — the
-# URL names one immutable release asset and BACKEND_SHA256 is its checksum,
-# committed in this tree. install_backend refuses bytes that do not match, so
-# what a review of this commit saw is what every install gets. (For the
-# curious: the AUR -bin package repackages this same zip, same sha256.)
+# is a mutable pointer (its PKGBUILD can change between review and install).
+# The default is to BUILD THE EXECUTABLE FROM SOURCE at the exact commit
+# pinned below — submodules (ncnn, libwebp, and ncnn's own) are bound by that
+# commit's gitlinks, so the whole tree is reproducibly fixed by one sha. The
+# model weights are trained data with no source to build; they come from one
+# immutable upstream release asset whose SHA-256 is committed here, and
+# anything that does not match is refused. QUATTRO4X4_ALLOW_PREBUILT=1 opts
+# into taking the executable from that same checksummed zip instead of
+# compiling (for boxes without a toolchain).
+# (The clone/checkout chain in install_backend spells the repo URL and this
+# same commit out literally — the pin must be readable in place.)
+BACKEND_SRC_COMMIT="37026f49824c5cf84062e7c6a5dd71445dcf610f"
 BACKEND_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
 BACKEND_SHA256="e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96"
 BACKEND_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/quattro4x4/backend"
@@ -82,6 +88,16 @@ cmd_install_deps() {
     command -v "$bin" >/dev/null 2>&1 || pkgs+=("$pkg")
   done
 
+  # When the backend will be built from source (the default), fold whatever
+  # the toolchain is missing into the same pacman run, so one Install click
+  # covers everything.
+  if ! find_backend >/dev/null && [ "${QUATTRO4X4_ALLOW_PREBUILT:-}" != "1" ]; then
+    local bd
+    while IFS= read -r bd; do
+      [ -n "$bd" ] && pkgs+=("$bd")
+    done < <(missing_build_deps)
+  fi
+
   if [ ${#pkgs[@]} -gt 0 ]; then
     echo "Installing from the official repos: ${pkgs[*]}"
     if command -v omarchy-pkg-add >/dev/null 2>&1; then
@@ -98,34 +114,102 @@ cmd_install_deps() {
   echo "Quattro 4x4 is ready. Reopen the panel."
 }
 
-# Fetch the pinned backend release, refuse it unless its SHA-256 matches the
-# one committed above, and install binary + models under BACKEND_HOME. Every
-# step is &&-chained so a failed download can never fall through to running
-# whatever half-arrived. Needs no AUR helper and no root: curl and bsdtar are
-# both in the Omarchy base system (bsdtar ships with libarchive, which pacman
-# itself depends on).
+# The toolchain the source build needs, as "probe:package" pairs. A probe
+# starting with / is a file test (headers have no binary to ask for).
+BUILD_DEPS=(
+  "git:git" "cmake:cmake" "make:make" "c++:gcc"
+  "glslangValidator:glslang" "/usr/include/vulkan/vulkan.h:vulkan-headers"
+)
+
+missing_build_deps() {
+  local dep probe pkg
+  for dep in "${BUILD_DEPS[@]}"; do
+    probe="${dep%%:*}"; pkg="${dep#*:}"
+    case "$probe" in
+      /*) [ -e "$probe" ] || printf '%s\n' "$pkg" ;;
+      *)  command -v "$probe" >/dev/null 2>&1 || printf '%s\n' "$pkg" ;;
+    esac
+  done
+}
+
+# Download the pinned release zip and refuse it unless its SHA-256 matches
+# the one committed above. Used for the model weights always, and for the
+# executable only under QUATTRO4X4_ALLOW_PREBUILT=1.
+fetch_backend_zip() { # $1 = destination
+  if ! curl -fsSL -o "$1" "$BACKEND_URL"; then
+    echo "Download failed: $BACKEND_URL"
+    return 1
+  fi
+  if ! printf '%s  %s\n' "$BACKEND_SHA256" "$1" | sha256sum -c --quiet -; then
+    echo "Checksum mismatch — the download does not match the pinned release"
+    echo "this plugin was reviewed with. Refusing to install it."
+    return 1
+  fi
+}
+
+# Install binary + models under BACKEND_HOME. Default: compile the executable
+# from source at BACKEND_SRC_COMMIT — one fail-closed chain from clone to
+# build, so a failed checkout can never fall through to building a moving
+# branch — and take only the model weights (trained data, nothing to build)
+# from the checksummed release zip. QUATTRO4X4_ALLOW_PREBUILT=1 takes the
+# executable from that same zip instead, for boxes without a toolchain.
+# Needs no root either way. Upstream lists its submodules with git@ SSH URLs,
+# hence the insteadOf rewrite for anonymous clones.
 install_backend() {
-  local zip tmpdir
-  echo "Installing the upscaling backend (Real-ESRGAN ncnn-vulkan, pinned release)…"
+  local tmpdir zip
   tmpdir="$(mktemp -d)" || return 1
   zip="$tmpdir/backend.zip"
-  if ! curl -fsSL -o "$zip" "$BACKEND_URL"; then
-    echo "Download failed: $BACKEND_URL"
+
+  if [ "${QUATTRO4X4_ALLOW_PREBUILT:-}" = "1" ]; then
+    echo "Installing the prebuilt backend (QUATTRO4X4_ALLOW_PREBUILT=1)…"
+    fetch_backend_zip "$zip" || { rm -rf "$tmpdir"; return 1; }
+    if ! { mkdir -p "$BACKEND_HOME/models" &&
+           bsdtar -x -f "$zip" -C "$tmpdir" 'realesrgan-ncnn-vulkan' 'models/*' &&
+           install -m755 "$tmpdir/realesrgan-ncnn-vulkan" "$BACKEND_HOME/realesrgan-ncnn-vulkan" &&
+           install -m644 "$tmpdir"/models/* "$BACKEND_HOME/models/"; }; then
+      echo "Could not unpack the backend."; rm -rf "$tmpdir"; return 1
+    fi
+    rm -rf "$tmpdir"
+    echo "Backend installed to $BACKEND_HOME (prebuilt, checksum verified)."
+    return 0
+  fi
+
+  local missing
+  missing="$(missing_build_deps)"
+  if [ -n "$missing" ]; then
+    echo "Building the backend from source needs:"
+    # shellcheck disable=SC2086
+    echo "  sudo pacman -S --needed" $missing
+    echo "Or opt into the prebuilt, checksum-pinned release executable instead:"
+    echo "  QUATTRO4X4_ALLOW_PREBUILT=1 bash $0 install-deps"
     rm -rf "$tmpdir"; return 1
   fi
-  if ! printf '%s  %s\n' "$BACKEND_SHA256" "$zip" | sha256sum -c --quiet -; then
-    echo "Checksum mismatch — the downloaded backend does not match the pinned"
-    echo "release this plugin was reviewed with. Refusing to install it."
-    rm -rf "$tmpdir"; return 1
+
+  echo "Building the upscaling backend from source at ${BACKEND_SRC_COMMIT:0:12} — a few minutes, one time…"
+  if ! ( cd "$tmpdir" &&
+         git clone --quiet https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan backend-src &&
+         git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
+         git -C backend-src -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --quiet &&
+         git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
+         cmake -S backend-src/src -B backend-src/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
+         cmake --build backend-src/build -j"$(nproc)" ) > "$tmpdir/build.log" 2>&1; then
+    echo "Build failed — log kept at $tmpdir/build.log; last lines:"
+    tail -n 20 "$tmpdir/build.log"
+    return 1
   fi
   if ! { mkdir -p "$BACKEND_HOME/models" &&
-         bsdtar -x -f "$zip" -C "$tmpdir" 'realesrgan-ncnn-vulkan' 'models/*' &&
-         install -m755 "$tmpdir/realesrgan-ncnn-vulkan" "$BACKEND_HOME/realesrgan-ncnn-vulkan" &&
+         install -m755 "$tmpdir/backend-src/build/realesrgan-ncnn-vulkan" \
+                       "$BACKEND_HOME/realesrgan-ncnn-vulkan"; }; then
+    echo "Could not install the built backend."; rm -rf "$tmpdir"; return 1
+  fi
+  echo "Fetching the model weights (pinned release, checksum committed here)…"
+  fetch_backend_zip "$zip" || { rm -rf "$tmpdir"; return 1; }
+  if ! { bsdtar -x -f "$zip" -C "$tmpdir" 'models/*' &&
          install -m644 "$tmpdir"/models/* "$BACKEND_HOME/models/"; }; then
-    echo "Could not unpack the backend."; rm -rf "$tmpdir"; return 1
+    echo "Could not unpack the model weights."; rm -rf "$tmpdir"; return 1
   fi
   rm -rf "$tmpdir"
-  echo "Backend installed to $BACKEND_HOME (checksum verified)."
+  echo "Backend built from source (${BACKEND_SRC_COMMIT:0:12}) in $BACKEND_HOME; weights checksum-verified."
 }
 
 # Search order: explicit override, then anything the user put on PATH (their
