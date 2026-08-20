@@ -14,8 +14,9 @@
 #       "DIMS <w> <h> <bytes>" for the panel's size preview, or bare "DIMS"
 #       when it cannot be read. Never fails.
 #   upscale.sh install-deps
-#       Installs every missing dependency (repo packages + the AUR backend).
-#       Run in a terminal — sudo and the AUR helper need a tty.
+#       Installs every missing dependency: repo packages, plus the backend as
+#       a pinned, checksum-verified upstream release (no AUR involved).
+#       Run in a terminal — sudo needs a tty.
 #   upscale.sh run <input> <model> <scale>
 #       Streams "PROGRESS <n>" lines, then "DONE <output-path>" or
 #       "ERROR <message>". Output lands beside the input as
@@ -44,7 +45,16 @@ REPO_DEPS=(
   "notify-send:libnotify:the finished notice when the panel is closed"
   "xdg-open:xdg-utils:the Open image and Open folder buttons"
 )
-BACKEND_PKG="realesrgan-ncnn-vulkan-bin"
+# The upscaling backend. Not a package: the AUR's realesrgan-ncnn-vulkan-bin
+# is a mutable pointer (its PKGBUILD can change between review and install), so
+# instead the exact upstream release artifact is pinned here BY CONTENT — the
+# URL names one immutable release asset and BACKEND_SHA256 is its checksum,
+# committed in this tree. install_backend refuses bytes that do not match, so
+# what a review of this commit saw is what every install gets. (For the
+# curious: the AUR -bin package repackages this same zip, same sha256.)
+BACKEND_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
+BACKEND_SHA256="e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96"
+BACKEND_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/quattro4x4/backend"
 
 # Missing entries as a JSON array. jq builds every object, so nothing here can
 # corrupt the probe output. Note jq itself is on the list: if it is the thing
@@ -61,10 +71,10 @@ missing_json() {
   printf '%s\n' "${out[@]}" | jq -cs '.'
 }
 
-# Install whatever is missing. Meant to be run in a terminal — pacman and the
-# AUR helper both need a tty for the sudo password. Repo packages go through
-# omarchy-pkg-add when it exists (it is idempotent and handles the sudo/root
-# split); the backend is AUR-only, so it needs yay or paru.
+# Install whatever is missing. Meant to be run in a terminal — pacman needs a
+# tty for the sudo password. Repo packages go through omarchy-pkg-add when it
+# exists (it is idempotent and handles the sudo/root split); the backend comes
+# from install_backend below, pinned and checksum-verified, no root needed.
 cmd_install_deps() {
   local dep bin rest pkg pkgs=()
   for dep in "${REPO_DEPS[@]}"; do
@@ -81,40 +91,71 @@ cmd_install_deps() {
     fi
   fi
 
-  if ! command -v realesrgan-ncnn-vulkan >/dev/null 2>&1; then
-    local helper=""
-    command -v yay >/dev/null 2>&1 && helper="yay"
-    [ -z "$helper" ] && command -v paru >/dev/null 2>&1 && helper="paru"
-    if [ -z "$helper" ]; then
-      echo "No AUR helper found. Install the upscaling backend yourself:"
-      echo "  yay -S $BACKEND_PKG"
-      return 1
-    fi
-    echo "Installing the upscaling backend from the AUR: $BACKEND_PKG"
-    "$helper" -S --needed --noconfirm "$BACKEND_PKG" || return 1
+  if ! find_backend >/dev/null; then
+    install_backend || return 1
   fi
 
   echo "Quattro 4x4 is ready. Reopen the panel."
 }
 
+# Fetch the pinned backend release, refuse it unless its SHA-256 matches the
+# one committed above, and install binary + models under BACKEND_HOME. Every
+# step is &&-chained so a failed download can never fall through to running
+# whatever half-arrived. Needs no AUR helper and no root: curl and bsdtar are
+# both in the Omarchy base system (bsdtar ships with libarchive, which pacman
+# itself depends on).
+install_backend() {
+  local zip tmpdir
+  echo "Installing the upscaling backend (Real-ESRGAN ncnn-vulkan, pinned release)…"
+  tmpdir="$(mktemp -d)" || return 1
+  zip="$tmpdir/backend.zip"
+  if ! curl -fsSL -o "$zip" "$BACKEND_URL"; then
+    echo "Download failed: $BACKEND_URL"
+    rm -rf "$tmpdir"; return 1
+  fi
+  if ! printf '%s  %s\n' "$BACKEND_SHA256" "$zip" | sha256sum -c --quiet -; then
+    echo "Checksum mismatch — the downloaded backend does not match the pinned"
+    echo "release this plugin was reviewed with. Refusing to install it."
+    rm -rf "$tmpdir"; return 1
+  fi
+  if ! { mkdir -p "$BACKEND_HOME/models" &&
+         bsdtar -x -f "$zip" -C "$tmpdir" 'realesrgan-ncnn-vulkan' 'models/*' &&
+         install -m755 "$tmpdir/realesrgan-ncnn-vulkan" "$BACKEND_HOME/realesrgan-ncnn-vulkan" &&
+         install -m644 "$tmpdir"/models/* "$BACKEND_HOME/models/"; }; then
+    echo "Could not unpack the backend."; rm -rf "$tmpdir"; return 1
+  fi
+  rm -rf "$tmpdir"
+  echo "Backend installed to $BACKEND_HOME (checksum verified)."
+}
+
+# Search order: explicit override, then anything the user put on PATH (their
+# choice of build — an AUR package, a manual compile), then our own pinned
+# install under BACKEND_HOME.
 find_backend() {
   if [ -n "${QUATTRO4X4_BACKEND:-}" ] && [ -x "$QUATTRO4X4_BACKEND" ]; then
     printf '%s' "$QUATTRO4X4_BACKEND"; return 0
   fi
-  command -v realesrgan-ncnn-vulkan 2>/dev/null || return 1
+  if command -v realesrgan-ncnn-vulkan 2>/dev/null; then return 0; fi
+  if [ -x "$BACKEND_HOME/realesrgan-ncnn-vulkan" ]; then
+    printf '%s' "$BACKEND_HOME/realesrgan-ncnn-vulkan"; return 0
+  fi
+  return 1
 }
 
 # The AUR -bin package, a manual install and the upstream zip all lay models
 # out differently, so probe the known homes and fall back to "any dir with
 # .param files next to the binary".
 find_models_dir() { # $1 = backend path
+  # The models beside the chosen binary outrank the fixed system paths, so a
+  # backend from BACKEND_HOME always runs with the weights that shipped in
+  # the same verified zip, even when a stale system install is also present.
   local cand
   for cand in \
     "${QUATTRO4X4_MODELS:-}" \
+    "$(dirname "$1")/models" \
     /usr/share/realesrgan-ncnn-vulkan/models \
     /usr/share/realesrgan-ncnn-vulkan \
-    /opt/realesrgan/models \
-    "$(dirname "$1")/models"; do
+    /opt/realesrgan/models; do
     [ -n "$cand" ] || continue
     if [ -d "$cand" ] && compgen -G "$cand/*.param" >/dev/null; then
       printf '%s' "$cand"; return 0
@@ -218,11 +259,18 @@ cmd_run() {
   models_dir="$(find_models_dir "$backend")" || { echo "ERROR no models found"; exit 0; }
   [ -f "$input" ] || { echo "ERROR no such file: $input"; exit 0; }
 
-  local dir stem out n=2
+  # The backend never writes the user-visible name directly. It writes a
+  # temp file mktemp created with O_EXCL in the destination directory, and
+  # the final <stem>_x<scale>.png name is claimed afterwards with ln(1) —
+  # link(2) is atomic, refuses ANY existing name (a dangling symlink
+  # included, which a -e test does not see), and never follows a symlink at
+  # the destination. So a name planted between "pick a name" and "write it"
+  # can neither be overwritten nor redirect the write elsewhere.
+  local dir stem tmp
   dir="$(dirname "$input")"
   stem="$(basename "$input")"; stem="${stem%.*}"
-  out="$dir/${stem}_x${scale}.png"
-  while [ -e "$out" ]; do out="$dir/${stem}_x${scale}-$((n++)).png"; done
+  tmp="$(mktemp --suffix=.png "$dir/.${stem}_x${scale}.XXXXXX")" \
+    || { echo "ERROR cannot write to $dir"; exit 0; }
 
   # Progress goes to stderr mixed with Vulkan device chatter; keep only the
   # percentage lines and rewrite them into the line protocol. The trailing
@@ -230,16 +278,34 @@ cmd_run() {
   # would otherwise abort the whole script via set -e before we can report);
   # success is judged by the output file instead — the binary writes it only
   # when it worked.
-  "$backend" -i "$input" -o "$out" -n "$model" -s "$scale" -m "$models_dir" 2>&1 \
+  "$backend" -i "$input" -o "$tmp" -n "$model" -s "$scale" -m "$models_dir" 2>&1 \
     | { grep --line-buffered -oE '^[0-9]+\.[0-9]+%' || true; } \
     | while IFS= read -r line; do printf 'PROGRESS %s\n' "${line%\%}"; done \
     || true
 
-  if [ -s "$out" ]; then
-    printf 'DONE %s\n' "$out"
-  else
+  if [ ! -s "$tmp" ]; then
+    rm -f -- "$tmp"
     echo "ERROR upscale failed (run 'upscale.sh run' by hand to see why)"
+    exit 0
   fi
+  # mktemp creates 0600; give the finished image the perms a plain creat()
+  # under the user's umask would have, or every upscale comes out unreadable
+  # to anything running as another uid (thumbnailers, a web root, …).
+  chmod "$(printf '%03o' "$((0666 & ~0$(umask)))")" "$tmp"
+
+  local out n=2
+  out="$dir/${stem}_x${scale}.png"
+  until ln -- "$tmp" "$out" 2>/dev/null; do
+    # ln failing for any reason other than "name taken" (a filesystem with no
+    # hard links, say) would loop forever — bail, keeping the temp file so
+    # the finished upscale is not thrown away.
+    if [ ! -e "$out" ] && [ ! -L "$out" ]; then
+      printf 'DONE %s\n' "$tmp"; exit 0
+    fi
+    out="$dir/${stem}_x${scale}-$((n++)).png"
+  done
+  rm -f -- "$tmp"
+  printf 'DONE %s\n' "$out"
 }
 
 case "${1:-}" in

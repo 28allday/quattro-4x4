@@ -241,9 +241,9 @@ one to ask for your password.
 
 ### What gets installed
 
-| Package | Why |
+| Piece | Why |
 |---|---|
-| `realesrgan-ncnn-vulkan-bin` (AUR) | The upscaler itself, and the model weights |
+| Real-ESRGAN backend (binary + model weights) | The upscaler itself |
 | `zenity` | The Choose image file picker |
 | `libnotify` | The notification when a run finishes with the panel closed |
 | `xdg-utils` | The Open image and Open folder buttons |
@@ -251,8 +251,18 @@ one to ask for your password.
 | `jq` | Reading the backend's capabilities |
 
 The last two are part of the Omarchy base install, so they are normally
-already present. The AUR package is a prebuilt binary — it does not
-compile anything, so it installs in seconds.
+already present.
+
+The backend is not a package. The installer downloads one exact upstream
+release of
+[Real-ESRGAN-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)
+and refuses it unless its SHA-256 matches the checksum committed in this
+repository — so the binary you run is byte-for-byte the one this plugin was
+reviewed and tested with, not whatever a package happens to point at this
+week. It lands in `~/.local/share/quattro4x4/backend/`, needs no root and no
+AUR helper, and installs in seconds. If you already have
+`realesrgan-ncnn-vulkan` on your `PATH` — your own build, or the AUR
+package — the plugin uses yours and downloads nothing.
 
 ## Using it
 
@@ -296,8 +306,8 @@ All the upscaling lives in `upscale.sh`, which you can run by hand:
 ## Requirements
 
 - **Omarchy 4** — this is an omarchy-shell plugin, and the whole interface
-  lives in the shell. On other systems, install
-  `realesrgan-ncnn-vulkan-bin` and use it from the command line instead.
+  lives in the shell. On other systems, use `realesrgan-ncnn-vulkan`
+  directly from the command line instead.
 - **A GPU with a working Vulkan driver** — AMD, Intel or NVIDIA. Most of
   the time this is already true.
 - Roughly 100 MB of disk for the backend and its model weights, plus room
@@ -313,7 +323,8 @@ backend in the first place.
 ## Troubleshooting
 
 **"Backend not installed"** — press **Install everything**, or run
-`yay -S realesrgan-ncnn-vulkan-bin` yourself and press **Re-check**.
+`bash ~/.config/omarchy/plugins/nosignal.quattro4x4/upscale.sh install-deps`
+yourself and press **Re-check**.
 
 **The Choose image button is greyed out** — `zenity` is missing. The panel
 lists it under the missing pieces with a button to install it.
@@ -354,8 +365,11 @@ The installed packages are ordinary system packages and other things may
 use them, so removing them is a separate decision:
 
 ```bash
-yay -Rns realesrgan-ncnn-vulkan-bin     # the backend and its model weights
+rm -rf ~/.local/share/quattro4x4        # the backend and its model weights
 ```
+
+(If you installed `realesrgan-ncnn-vulkan` yourself instead — from the AUR
+or a manual build — removing it is yours to do the way it went on.)
 
 ## Credits
 
@@ -370,7 +384,8 @@ underneath it.
   engine.
 
 Quattro 4x4 packages these into the Omarchy shell. It does not bundle or
-modify them; the backend is installed from the AUR as its own package.
+modify them; the backend is downloaded from upstream's own release, pinned
+by checksum.
 
 ## Licence
 

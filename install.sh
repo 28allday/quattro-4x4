@@ -7,9 +7,10 @@
 # What it does:
 #   1. Registers the shell plugin (omarchy plugin add).
 #   2. Installs the dependencies, by handing off to the plugin's own
-#      upscale.sh: the AUR backend realesrgan-ncnn-vulkan-bin (prebuilt
-#      binary + model weights, Vulkan so it runs on AMD, NVIDIA and Intel
-#      alike) plus zenity, libnotify, xdg-utils, imagemagick and jq.
+#      upscale.sh: the Real-ESRGAN backend as a pinned upstream release
+#      (binary + model weights, verified against a SHA-256 committed in
+#      this repo; Vulkan, so it runs on AMD, NVIDIA and Intel alike) plus
+#      zenity, libnotify, xdg-utils, imagemagick and jq.
 #   3. Enables the plugin and places the bar icon.
 #   4. Installs the Nautilus right-click entry.
 #
@@ -32,8 +33,6 @@ if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   [ -f "$SCRIPT_DIR/manifest.json" ] || SCRIPT_DIR=""
 fi
-BACKEND_PKG="realesrgan-ncnn-vulkan-bin"
-
 say() { printf '%s\n' "$*"; }
 
 # ---- 0. Omarchy quattro desktop required -----------------------------------
@@ -42,8 +41,8 @@ say() { printf '%s\n' "$*"; }
 if ! command -v omarchy-shell >/dev/null 2>&1 \
    && [ ! -x /usr/share/omarchy/bin/omarchy-shell ]; then
   say "No omarchy-shell found — Quattro 4x4 is an omarchy-shell (Omarchy 4)"
-  say "plugin and cannot run here. For CLI upscaling on any box, install"
-  say "$BACKEND_PKG from the AUR and use it directly."
+  say "plugin and cannot run here. For CLI upscaling on any box, use"
+  say "realesrgan-ncnn-vulkan directly (upstream release, or the AUR)."
   exit 1
 fi
 
@@ -64,10 +63,10 @@ fi
 # Delegated to `upscale.sh install-deps` rather than duplicated here: the panel
 # offers the very same one-click install for anyone who skipped this script and
 # used `omarchy plugin add` directly, and two copies of the list would drift.
-# It installs the AUR backend and any missing repo packages (zenity, libnotify,
-# xdg-utils, imagemagick, jq). stdin comes from /dev/tty so the sudo and AUR
-# password prompts work under curl | bash. Non-fatal: the panel shows setup
-# help and an Install button if anything is still missing.
+# It installs the pinned, checksum-verified backend and any missing repo
+# packages (zenity, libnotify, xdg-utils, imagemagick, jq). stdin comes from
+# /dev/tty so the sudo password prompt works under curl | bash. Non-fatal: the
+# panel shows setup help and an Install button if anything is still missing.
 DEPS_SH=""
 for cand in \
   "${SCRIPT_DIR:-}/upscale.sh" \
@@ -112,9 +111,10 @@ fi
 # ---- 4. Nautilus right-click -----------------------------------------------
 # "Upscale with Quattro 4x4" on an image summons the panel with that file
 # staged. Ships from the clone when we are running in one, otherwise from the
-# plugin dir that step 1 registered, otherwise fetched — one source of
-# truth, no embedded copy to drift. nautilus-python is part of the Omarchy
-# base install, so nothing extra is needed for this to load.
+# plugin dir that step 1 registered — always a local file from a git
+# checkout, never fetched from a branch tip, so what installs is what was
+# reviewed. nautilus-python is part of the Omarchy base install, so nothing
+# extra is needed for this to load.
 if command -v nautilus >/dev/null 2>&1; then
   ext_dir="$HOME/.local/share/nautilus-python/extensions"
   ext_src=""
@@ -128,14 +128,8 @@ if command -v nautilus >/dev/null 2>&1; then
     cp "$ext_src" "$ext_dir/quattro4x4.py"
     say "Nautilus right-click installed (Upscale with Quattro 4x4)."
   else
-    ext_url="https://raw.githubusercontent.com/$REPO/main/nautilus/quattro4x4.py"
-    if curl -fsSL -o "$ext_dir/quattro4x4.py.tmp" "$ext_url"; then
-      mv "$ext_dir/quattro4x4.py.tmp" "$ext_dir/quattro4x4.py"
-      say "Nautilus right-click installed (Upscale with Quattro 4x4)."
-    else
-      rm -f "$ext_dir/quattro4x4.py.tmp"
-      say "Could not fetch $ext_url — skipped the Nautilus right-click entry."
-    fi
+    say "No local copy of nautilus/quattro4x4.py found — skipped the"
+    say "right-click entry. Re-run this script from a clone to add it."
   fi
   # Nautilus loads extensions once at startup; without this the entry only
   # appears after the next logout.

@@ -89,9 +89,9 @@ Item {
   }
 
   // Hand the install to a terminal rather than trying to do it headlessly:
-  // pacman and the AUR helper both need a tty for the sudo password. Omarchy's
-  // floating-terminal wrapper gives it the themed presentation every other
-  // omarchy install flow uses.
+  // pacman needs a tty for the sudo password. Omarchy's floating-terminal
+  // wrapper gives it the themed presentation every other omarchy install
+  // flow uses.
   function installDeps() {
     Quickshell.execDetached([
       "omarchy-launch-floating-terminal-with-presentation",
@@ -662,8 +662,8 @@ Item {
             text: root.probeFailed
                   ? "The probe returned nothing readable — jq may be missing."
                   : !root.backendOk
-                  ? "Quattro 4x4 upscales with Real-ESRGAN (Vulkan, works on any GPU). Install the backend, then re-check:"
-                  : "The realesrgan-ncnn-vulkan binary is present but no model weights were found beside it. Reinstalling the package below restores them:"
+                  ? "Quattro 4x4 upscales with Real-ESRGAN (Vulkan, works on any GPU). Install everything fetches the exact release this plugin ships checksums for — or run the same setup yourself:"
+                  : "The realesrgan-ncnn-vulkan binary is present but no model weights were found beside it. Running the setup below restores them:"
             color: root.foreground
             opacity: 0.7
             font.family: root.fontFamily
@@ -682,8 +682,11 @@ Item {
               id: cmdText
               anchors.left: parent.left
               anchors.leftMargin: Style.spacing.xl
+              anchors.right: parent.right
+              anchors.rightMargin: Style.spacing.xl * 2
               anchors.verticalCenter: parent.verticalCenter
-              text: "yay -S realesrgan-ncnn-vulkan-bin"
+              wrapMode: Text.WrapAnywhere
+              text: "bash ~/.config/omarchy/plugins/nosignal.quattro4x4/upscale.sh install-deps"
               color: root.accent
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
