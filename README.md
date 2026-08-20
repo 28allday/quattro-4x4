@@ -25,6 +25,7 @@ to the original as a PNG. Nothing is ever overwritten.
 - [Requirements](#requirements)
 - [Privacy](#privacy)
 - [Troubleshooting](#troubleshooting)
+- [Remove](#remove)
 - [Credits](#credits)
 
 ---
@@ -334,6 +335,27 @@ start-up. Run `nautilus -q` and open it again.
 **The result is enormous** — that is expected; see
 [What you get out](#what-you-get-out). Convert to JPEG afterwards if you
 do not need lossless.
+
+## Remove
+
+```bash
+omarchy plugin disable nosignal.quattro4x4
+omarchy plugin remove nosignal.quattro4x4
+rm ~/.local/share/nautilus-python/extensions/quattro4x4.py   # the right-click entry
+```
+
+Beyond its own entries in `~/.config/omarchy/shell.json` — which `disable`
+clears; run it a second time if the bar icon was already gone — the plugin
+writes nothing anywhere except the upscales you asked for, which stay
+where they were written. If you added the keybinding, take the `o.bind`
+line back out of `~/.config/hypr/bindings.lua`.
+
+The installed packages are ordinary system packages and other things may
+use them, so removing them is a separate decision:
+
+```bash
+yay -Rns realesrgan-ncnn-vulkan-bin     # the backend and its model weights
+```
 
 ## Credits
 
