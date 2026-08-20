@@ -47,16 +47,18 @@ REPO_DEPS=(
 )
 # The upscaling backend. Not a package: the AUR's realesrgan-ncnn-vulkan-bin
 # is a mutable pointer (its PKGBUILD can change between review and install).
-# The default is to BUILD THE EXECUTABLE FROM SOURCE at the exact commit
-# pinned below — submodules (ncnn, libwebp, and ncnn's own) are bound by that
-# commit's gitlinks, so the whole tree is reproducibly fixed by one sha. The
-# model weights are trained data with no source to build; they come from one
-# immutable upstream release asset whose SHA-256 is committed here, and
-# anything that does not match is refused. QUATTRO4X4_ALLOW_PREBUILT=1 opts
-# into taking the executable from that same checksummed zip instead of
-# compiling (for boxes without a toolchain).
-# (The clone/checkout chain in install_backend spells the repo URL and this
-# same commit out literally — the pin must be readable in place.)
+# The EXECUTABLE IS BUILT FROM SOURCE at the exact commit pinned below —
+# submodules (ncnn, libwebp, and ncnn's own) are bound by that commit's
+# gitlinks — with ONE deliberate, equally pinned override: the vendored
+# libwebp gitlink predates the fix for CVE-2023-4863 (out-of-bounds write
+# reachable from crafted WebP input), so the build checks libwebp out at the
+# v1.6.0 release commit instead before compiling. The model weights are
+# trained data with no source to build; they come from one immutable
+# upstream release asset whose SHA-256 is committed here, and anything that
+# does not match is refused. There is no prebuilt-executable path at all:
+# upstream's 2022 release binary statically links the vulnerable libwebp.
+# (The clone/checkout chain in install_backend spells the repo URLs and both
+# commits out literally — the pins must be readable in place.)
 BACKEND_SRC_COMMIT="37026f49824c5cf84062e7c6a5dd71445dcf610f"
 BACKEND_URL="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip"
 BACKEND_SHA256="e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96"
@@ -88,10 +90,10 @@ cmd_install_deps() {
     command -v "$bin" >/dev/null 2>&1 || pkgs+=("$pkg")
   done
 
-  # When the backend will be built from source (the default), fold whatever
-  # the toolchain is missing into the same pacman run, so one Install click
-  # covers everything.
-  if ! find_backend >/dev/null && [ "${QUATTRO4X4_ALLOW_PREBUILT:-}" != "1" ]; then
+  # When the backend will be built from source, fold whatever the toolchain
+  # is missing into the same pacman run, so one Install click covers
+  # everything.
+  if ! find_backend >/dev/null; then
     local bd
     while IFS= read -r bd; do
       [ -n "$bd" ] && pkgs+=("$bd")
@@ -133,8 +135,8 @@ missing_build_deps() {
 }
 
 # Download the pinned release zip and refuse it unless its SHA-256 matches
-# the one committed above. Used for the model weights always, and for the
-# executable only under QUATTRO4X4_ALLOW_PREBUILT=1.
+# the one committed above. Only the model weights are ever taken from it —
+# never the executable it also contains (pre-CVE-2023-4863 libwebp).
 fetch_backend_zip() { # $1 = destination
   if ! curl -fsSL -o "$1" "$BACKEND_URL"; then
     echo "Download failed: $BACKEND_URL"
@@ -147,32 +149,18 @@ fetch_backend_zip() { # $1 = destination
   fi
 }
 
-# Install binary + models under BACKEND_HOME. Default: compile the executable
-# from source at BACKEND_SRC_COMMIT — one fail-closed chain from clone to
-# build, so a failed checkout can never fall through to building a moving
-# branch — and take only the model weights (trained data, nothing to build)
-# from the checksummed release zip. QUATTRO4X4_ALLOW_PREBUILT=1 takes the
-# executable from that same zip instead, for boxes without a toolchain.
-# Needs no root either way. Upstream lists its submodules with git@ SSH URLs,
-# hence the insteadOf rewrite for anonymous clones.
+# Install binary + models under BACKEND_HOME. The executable is compiled
+# from source at BACKEND_SRC_COMMIT (libwebp overridden to its v1.6.0
+# release commit — see the note above the pins) — one fail-closed chain from
+# clone to build, so a failed checkout can never fall through to building a
+# moving branch — and only the model weights (trained data, nothing to
+# build) are taken from the checksummed release zip. Needs no root. Upstream
+# lists its submodules with git@ SSH URLs, hence the insteadOf rewrite for
+# anonymous clones.
 install_backend() {
   local tmpdir zip
   tmpdir="$(mktemp -d)" || return 1
   zip="$tmpdir/backend.zip"
-
-  if [ "${QUATTRO4X4_ALLOW_PREBUILT:-}" = "1" ]; then
-    echo "Installing the prebuilt backend (QUATTRO4X4_ALLOW_PREBUILT=1)…"
-    fetch_backend_zip "$zip" || { rm -rf "$tmpdir"; return 1; }
-    if ! { mkdir -p "$BACKEND_HOME/models" &&
-           bsdtar -x -f "$zip" -C "$tmpdir" 'realesrgan-ncnn-vulkan' 'models/*' &&
-           install -m755 "$tmpdir/realesrgan-ncnn-vulkan" "$BACKEND_HOME/realesrgan-ncnn-vulkan" &&
-           install -m644 "$tmpdir"/models/* "$BACKEND_HOME/models/"; }; then
-      echo "Could not unpack the backend."; rm -rf "$tmpdir"; return 1
-    fi
-    rm -rf "$tmpdir"
-    echo "Backend installed to $BACKEND_HOME (prebuilt, checksum verified)."
-    return 0
-  fi
 
   local missing
   missing="$(missing_build_deps)"
@@ -180,8 +168,6 @@ install_backend() {
     echo "Building the backend from source needs:"
     # shellcheck disable=SC2086
     echo "  sudo pacman -S --needed" $missing
-    echo "Or opt into the prebuilt, checksum-pinned release executable instead:"
-    echo "  QUATTRO4X4_ALLOW_PREBUILT=1 bash $0 install-deps"
     rm -rf "$tmpdir"; return 1
   fi
 
@@ -190,6 +176,8 @@ install_backend() {
          git clone --quiet https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan backend-src &&
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
          git -C backend-src -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --quiet &&
+         git -C backend-src/src/libwebp fetch --quiet --depth 1 origin tag v1.6.0 &&
+         git -C backend-src/src/libwebp checkout --quiet --detach 4fa21912338357f89e4fd51cf2368325b59e9bd9 &&
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
          cmake -S backend-src/src -B backend-src/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
          cmake --build backend-src/build -j"$(nproc)" ) > "$tmpdir/build.log" 2>&1; then

@@ -256,22 +256,27 @@ already present.
 The backend is not a package. The installer **builds the engine from
 source**: it clones
 [Real-ESRGAN-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)
-at one exact pinned commit (submodules and all — they are fixed by that
-commit too) and compiles it on your machine, so the executable you run is
-built from source anyone can read, at the revision this plugin was reviewed
-with. The model weights are trained data — there is no source to build them
-from — so they come from upstream's release, and the installer refuses them
-unless their SHA-256 matches the checksum committed in this repository.
-Everything lands in `~/.local/share/quattro4x4/backend/`; no root beyond the
-ordinary `pacman` step for missing build tools (from `git`, `cmake`, `make`,
-`gcc`, `glslang`, `vulkan-headers` — only what you lack), and no AUR helper
+at one exact pinned commit (submodules fixed by that commit too) and
+compiles it on your machine, so the executable you run is built from source
+anyone can read, at the revision this plugin was reviewed with — with one
+deliberate, equally pinned exception: the vendored libwebp predates the fix
+for **CVE-2023-4863** (an out-of-bounds write reachable from a crafted
+WebP file), so the build checks libwebp out at its v1.6.0 release commit
+before compiling. The model weights are trained data — there is no source
+to build them from — so they come from upstream's release, and the
+installer refuses them unless their SHA-256 matches the checksum committed
+in this repository. Everything lands in
+`~/.local/share/quattro4x4/backend/`; no root beyond the ordinary `pacman`
+step for missing build tools (from `git`, `cmake`, `make`, `gcc`,
+`glslang`, `vulkan-headers` — only what you lack), and no AUR helper
 anywhere. The build takes a few minutes, once.
 
-Two escape hatches: if you already have `realesrgan-ncnn-vulkan` on your
-`PATH` — your own build, or the AUR package — the plugin uses yours and
-builds nothing; and on a box where compiling is unwelcome,
-`QUATTRO4X4_ALLOW_PREBUILT=1` opts into upstream's prebuilt release
-executable instead, verified against the same committed checksum.
+If you already have `realesrgan-ncnn-vulkan` on your `PATH` — your own
+build, or the AUR package — the plugin uses yours and builds nothing. Worth
+knowing if that is the AUR `realesrgan-ncnn-vulkan-bin` or upstream's 2022
+prebuilt: those binaries statically link the pre-fix libwebp, so opening
+WebP files through them carries the CVE above. This installer's own build
+does not.
 
 ## Using it
 
