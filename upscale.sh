@@ -49,10 +49,12 @@ REPO_DEPS=(
 # is a mutable pointer (its PKGBUILD can change between review and install).
 # The EXECUTABLE IS BUILT FROM SOURCE at the exact commit pinned below —
 # submodules (ncnn, libwebp, and ncnn's own) are bound by that commit's
-# gitlinks — with ONE deliberate, equally pinned override: the vendored
-# libwebp gitlink predates the fix for CVE-2023-4863 (out-of-bounds write
-# reachable from crafted WebP input), so the build checks libwebp out at the
-# v1.6.0 release commit instead before compiling. The model weights are
+# gitlinks — with TWO deliberate, equally pinned overrides for decoders the
+# 2022 tree vendors with known input-reachable CVEs: libwebp is checked out
+# at its v1.6.0 release commit (the gitlink predates the CVE-2023-4863
+# out-of-bounds-write fix), and src/stb_image.h is replaced with v2.30 from
+# a pinned stb commit, verified by the SHA-256 spelled out in the chain (the
+# vendored v2.26 predates the CVE-2021-28021 malformed-JPEG bounds fix). The model weights are
 # trained data with no source to build; they come from one immutable
 # upstream release asset whose SHA-256 is committed here, and anything that
 # does not match is refused. There is no prebuilt-executable path at all:
@@ -179,6 +181,8 @@ install_backend() {
          git -C backend-src/src/libwebp fetch --quiet --depth 1 origin tag v1.6.0 &&
          git -C backend-src/src/libwebp checkout --quiet --detach 4fa21912338357f89e4fd51cf2368325b59e9bd9 &&
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
+         curl -fsSL -o backend-src/src/stb_image.h https://raw.githubusercontent.com/nothings/stb/2c980bb59875b0d32144a71867fbdebb2f77cd20/stb_image.h &&
+         printf '594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3  backend-src/src/stb_image.h\n' | sha256sum -c --quiet - &&
          cmake -S backend-src/src -B backend-src/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
          cmake --build backend-src/build -j"$(nproc)" ) > "$tmpdir/build.log" 2>&1; then
     echo "Build failed — log kept at $tmpdir/build.log; last lines:"

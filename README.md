@@ -258,11 +258,13 @@ source**: it clones
 [Real-ESRGAN-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)
 at one exact pinned commit (submodules fixed by that commit too) and
 compiles it on your machine, so the executable you run is built from source
-anyone can read, at the revision this plugin was reviewed with — with one
-deliberate, equally pinned exception: the vendored libwebp predates the fix
-for **CVE-2023-4863** (an out-of-bounds write reachable from a crafted
-WebP file), so the build checks libwebp out at its v1.6.0 release commit
-before compiling. The model weights are trained data — there is no source
+anyone can read, at the revision this plugin was reviewed with — with two
+deliberate, equally pinned exceptions, both decoders the 2022 tree vendors
+with known input-reachable CVEs: libwebp is checked out at its v1.6.0
+release commit (the vendored revision predates the **CVE-2023-4863**
+out-of-bounds-write fix), and `stb_image.h` is replaced with v2.30 from a
+pinned stb commit, verified against a SHA-256 committed here (the vendored
+v2.26 predates the **CVE-2021-28021** malformed-JPEG bounds fix). The model weights are trained data — there is no source
 to build them from — so they come from upstream's release, and the
 installer refuses them unless their SHA-256 matches the checksum committed
 in this repository. Everything lands in
