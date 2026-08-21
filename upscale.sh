@@ -52,9 +52,11 @@ REPO_DEPS=(
 # gitlinks — with TWO deliberate, equally pinned overrides for decoders the
 # 2022 tree vendors with known input-reachable CVEs: libwebp is checked out
 # at its v1.6.0 release commit (the gitlink predates the CVE-2023-4863
-# out-of-bounds-write fix), and src/stb_image.h is replaced with v2.30 from
-# a pinned stb commit, verified by the SHA-256 spelled out in the chain (the
-# vendored v2.26 predates the CVE-2021-28021 malformed-JPEG bounds fix). The model weights are
+# out-of-bounds-write fix), and src/stb_image.h +
+# src/stb_image_write.h are replaced with v2.30/v1.16 from a pinned stb
+# commit, each verified by a SHA-256 spelled out in the chain (the vendored
+# stb_image v2.26 predates the CVE-2021-28021 malformed-JPEG bounds fix;
+# the writer is bumped alongside it so the whole stb surface is current). The model weights are
 # trained data with no source to build; they come from one immutable
 # upstream release asset whose SHA-256 is committed here, and anything that
 # does not match is refused. There is no prebuilt-executable path at all:
@@ -183,6 +185,8 @@ install_backend() {
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
          curl -fsSL -o backend-src/src/stb_image.h https://raw.githubusercontent.com/nothings/stb/2c980bb59875b0d32144a71867fbdebb2f77cd20/stb_image.h &&
          printf '594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3  backend-src/src/stb_image.h\n' | sha256sum -c --quiet - &&
+         curl -fsSL -o backend-src/src/stb_image_write.h https://raw.githubusercontent.com/nothings/stb/2c980bb59875b0d32144a71867fbdebb2f77cd20/stb_image_write.h &&
+         printf 'cbd5f0ad7a9cf4468affb36354a1d2338034f2c12473cf1a8e32053cb6914a05  backend-src/src/stb_image_write.h\n' | sha256sum -c --quiet - &&
          cmake -S backend-src/src -B backend-src/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 &&
          cmake --build backend-src/build -j"$(nproc)" ) > "$tmpdir/build.log" 2>&1; then
     echo "Build failed — log kept at $tmpdir/build.log; last lines:"

@@ -262,9 +262,11 @@ anyone can read, at the revision this plugin was reviewed with — with two
 deliberate, equally pinned exceptions, both decoders the 2022 tree vendors
 with known input-reachable CVEs: libwebp is checked out at its v1.6.0
 release commit (the vendored revision predates the **CVE-2023-4863**
-out-of-bounds-write fix), and `stb_image.h` is replaced with v2.30 from a
-pinned stb commit, verified against a SHA-256 committed here (the vendored
-v2.26 predates the **CVE-2021-28021** malformed-JPEG bounds fix). The model weights are trained data — there is no source
+out-of-bounds-write fix), and both stb headers are replaced from a pinned
+stb commit, each verified against a SHA-256 committed here — `stb_image.h`
+v2.30 (the vendored v2.26 predates the **CVE-2021-28021** malformed-JPEG
+bounds fix) and `stb_image_write.h` v1.16, bumped alongside it so the whole
+stb surface is current. The model weights are trained data — there is no source
 to build them from — so they come from upstream's release, and the
 installer refuses them unless their SHA-256 matches the checksum committed
 in this repository. Everything lands in
