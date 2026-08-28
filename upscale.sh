@@ -25,6 +25,9 @@
 # Overrides (dev/testing):
 #   QUATTRO4X4_BACKEND=/path/to/realesrgan-ncnn-vulkan
 #   QUATTRO4X4_MODELS=/path/to/models
+#   QUATTRO4X4_TILE=<n>           force the backend tile size (-t); no auto-retry
+#   QUATTRO4X4_STALL_TIMEOUT=<s>  seconds of backend silence before a run
+#                                 counts as a GPU stall (default 120)
 set -euo pipefail
 
 # The one list of everything this app shells out to, and the package that
@@ -332,12 +335,86 @@ cmd_pick() {
   printf 'PICK %s\n' "$path"
 }
 
+# Tile size the stall retry falls back to. 100 is the size the issue #1
+# reporter proved out on a RENOIR/Vega 8 iGPU; small enough to survive the
+# hang, large enough that quality does not suffer (tiles are stitched with
+# overlapping edges either way — smaller tiles only cost time).
+FALLBACK_TILE=100
+
+# One backend run, streaming PROGRESS lines. $1 is the tile size ("" lets
+# the backend auto-size from VRAM). Returns 124 when the backend goes
+# silent for STALL_TIMEOUT seconds — on some iGPUs (issue #1: RENOIR/Vega 8)
+# the photo model's dispatch at the auto tile size hangs the GPU compute
+# ring: progress stops mid-run, the kernel resets the ring, and the process
+# never exits, so silence is the only signal there is. The stalled backend
+# is killed here; the caller decides whether to retry. Returns 0 whenever
+# the backend exits by itself — success is still judged by the output file.
+run_backend() { # $1 = tile size or ""
+  local tile="$1" fdir line rc=0
+  local args=(-i "$input" -o "$tmp" -n "$model" -s "$scale" -m "$models_dir")
+  [ -n "$tile" ] && args+=(-t "$tile")
+  # A FIFO rather than a pipeline so the reader can time out (read -t) and
+  # still have the backend's real PID to kill. setsid puts the backend in
+  # its own process group so the kill reaches any children too — the
+  # backend is normally a lone binary, but find_backend accepts whatever
+  # is on PATH, wrapper scripts included.
+  fdir="$(mktemp -d)" || return 1
+  mkfifo "$fdir/out" || { rm -rf "$fdir"; return 1; }
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$backend" "${args[@]}" > "$fdir/out" 2>&1 &
+  else
+    "$backend" "${args[@]}" > "$fdir/out" 2>&1 &
+  fi
+  backend_pid=$!
+  exec 3< "$fdir/out"
+  while true; do
+    if IFS= read -r -t "$STALL_TIMEOUT" line <&3; then
+      # Progress arrives on stderr mixed with Vulkan device chatter; keep
+      # only the percentage lines and rewrite them into the line protocol.
+      if [[ "$line" =~ ^([0-9]+\.[0-9]+)% ]]; then
+        printf 'PROGRESS %s\n' "${BASH_REMATCH[1]}"
+      fi
+    else
+      rc=$?  # >128 = timed out, anything else = EOF (backend exited)
+      break
+    fi
+  done
+  exec 3<&-
+  if [ "$rc" -gt 128 ]; then
+    kill -- "-$backend_pid" 2>/dev/null || kill -- "$backend_pid" 2>/dev/null || true
+    local _i
+    for _i in 1 2 3 4 5; do
+      kill -0 "$backend_pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    kill -9 -- "-$backend_pid" 2>/dev/null || kill -9 -- "$backend_pid" 2>/dev/null || true
+    wait "$backend_pid" 2>/dev/null || true
+    backend_pid=""
+    rm -rf "$fdir"
+    return 124
+  fi
+  wait "$backend_pid" 2>/dev/null || true
+  backend_pid=""
+  rm -rf "$fdir"
+  return 0
+}
+
 cmd_run() {
   local input="$1" model="$2" scale="$3"
   local backend models_dir
   backend="$(find_backend)" || { echo "ERROR backend not installed"; exit 0; }
   models_dir="$(find_models_dir "$backend")" || { echo "ERROR no models found"; exit 0; }
   [ -f "$input" ] || { echo "ERROR no such file: $input"; exit 0; }
+
+  STALL_TIMEOUT="${QUATTRO4X4_STALL_TIMEOUT:-120}"
+  case "$STALL_TIMEOUT" in *[!0-9]*|'') STALL_TIMEOUT=120 ;; esac
+  local tile="${QUATTRO4X4_TILE:-}"
+  case "$tile" in *[!0-9]*) tile="" ;; esac
+
+  # If this script dies mid-run (panel torn down, terminal closed), don't
+  # leave an orphaned backend grinding the GPU.
+  backend_pid=""
+  trap 'if [ -n "$backend_pid" ]; then kill -- "-$backend_pid" 2>/dev/null || kill -- "$backend_pid" 2>/dev/null; fi' EXIT
 
   # The backend never writes the user-visible name directly. It writes a
   # temp file mktemp created with O_EXCL in the destination directory, and
@@ -352,20 +429,28 @@ cmd_run() {
   tmp="$(mktemp --suffix=.png "$dir/.${stem}_x${scale}.XXXXXX")" \
     || { echo "ERROR cannot write to $dir"; exit 0; }
 
-  # Progress goes to stderr mixed with Vulkan device chatter; keep only the
-  # percentage lines and rewrite them into the line protocol. The trailing
-  # `|| true` swallows the pipeline status (under pipefail a failing backend
-  # would otherwise abort the whole script via set -e before we can report);
-  # success is judged by the output file instead — the binary writes it only
-  # when it worked.
-  "$backend" -i "$input" -o "$tmp" -n "$model" -s "$scale" -m "$models_dir" 2>&1 \
-    | { grep --line-buffered -oE '^[0-9]+\.[0-9]+%' || true; } \
-    | while IFS= read -r line; do printf 'PROGRESS %s\n' "${line%\%}"; done \
-    || true
+  # First attempt at the requested (or auto) tile size. A stall with auto
+  # tiling gets one retry at FALLBACK_TILE — that combination is the known
+  # iGPU hang (issue #1). An explicit QUATTRO4X4_TILE is respected as-is:
+  # the user already chose, so a stall there is just reported.
+  local stalled=0
+  if ! run_backend "$tile"; then
+    stalled=1
+    if [ -z "$tile" ]; then
+      : > "$tmp"  # discard anything the killed run partially wrote
+      if run_backend "$FALLBACK_TILE"; then stalled=0; fi
+    fi
+  fi
+  # A stalled run's temp file is never trustworthy output.
+  [ "$stalled" -eq 0 ] || : > "$tmp"
 
   if [ ! -s "$tmp" ]; then
     rm -f -- "$tmp"
-    echo "ERROR upscale failed (run 'upscale.sh run' by hand to see why)"
+    if [ "$stalled" -eq 1 ]; then
+      echo "ERROR GPU stalled mid-run; retry with a smaller tile size, e.g. QUATTRO4X4_TILE=64"
+    else
+      echo "ERROR upscale failed (run 'upscale.sh run' by hand to see why)"
+    fi
     exit 0
   fi
   # mktemp creates 0600; give the finished image the perms a plain creat()

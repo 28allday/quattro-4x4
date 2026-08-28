@@ -358,6 +358,22 @@ backend's own output:
 The usual cause is running out of GPU or system memory on a very large
 image.
 
+**The photo model stalls mid-run or produces a black image (some AMD
+iGPUs)** — on some integrated GPUs (seen on Ryzen "Renoir"/Vega 8) the
+photo model at the automatic tile size can hang the GPU's compute queue:
+progress stops and the kernel resets the GPU. The plugin detects the
+stall on its own, kills the run, and retries once with smaller tiles,
+which is known to get these GPUs through. If even the retry stalls, run
+it by hand with a smaller tile size:
+
+```bash
+QUATTRO4X4_TILE=64 ~/.config/omarchy/plugins/nosignal.quattro4x4/upscale.sh \
+  run /path/to/image.jpg realesrgan-x4plus 4
+```
+
+Smaller tiles give the same result on almost every image, just slower;
+in the rare case you see visible seams, raise the number.
+
 **The right-click entry is missing** — Nautilus only loads extensions at
 start-up. Run `nautilus -q` and open it again.
 
