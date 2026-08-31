@@ -374,6 +374,21 @@ QUATTRO4X4_TILE=64 ~/.config/omarchy/plugins/nosignal.quattro4x4/upscale.sh \
 Smaller tiles give the same result on almost every image, just slower;
 in the rare case you see visible seams, raise the number.
 
+On the same GPUs the run can also *finish* — sometimes suspiciously fast —
+but write a corrupted result: the output is pure black or pure white.
+The plugin cannot tell that apart from a good run, so nothing retries
+automatically. The fix is the same tile size, made permanent: create
+`~/.config/environment.d/quattro4x4.conf` containing
+
+```
+QUATTRO4X4_TILE=100
+```
+
+then log out and back in. That applies to every run — the panel, the
+keybinding and the Nautilus right-click alike — and skips the 120-second
+stall wait entirely. If 100 still misbehaves on your GPU, go lower
+(64); if you ever see visible seams, raise it.
+
 **The right-click entry is missing** — Nautilus only loads extensions at
 start-up. Run `nautilus -q` and open it again.
 
