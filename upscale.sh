@@ -163,7 +163,8 @@ fetch_backend_zip() { # $1 = destination
 # moving branch — and only the model weights (trained data, nothing to
 # build) are taken from the checksummed release zip. Needs no root. Upstream
 # lists its submodules with git@ SSH URLs, hence the insteadOf rewrite for
-# anonymous clones.
+# anonymous clones — on every command that talks to a submodule remote, since
+# the recorded origin keeps the SSH URL.
 install_backend() {
   local tmpdir zip
   tmpdir="$(mktemp -d)" || return 1
@@ -183,7 +184,7 @@ install_backend() {
          git clone --quiet https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan backend-src &&
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
          git -C backend-src -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --quiet &&
-         git -C backend-src/src/libwebp fetch --quiet --depth 1 origin tag v1.6.0 &&
+         git -C backend-src/src/libwebp -c url.https://github.com/.insteadOf=git@github.com: fetch --quiet --depth 1 origin tag v1.6.0 &&
          git -C backend-src/src/libwebp checkout --quiet --detach 4fa21912338357f89e4fd51cf2368325b59e9bd9 &&
          git -C backend-src checkout --quiet --detach 37026f49824c5cf84062e7c6a5dd71445dcf610f &&
          curl -fsSL -o backend-src/src/stb_image.h https://raw.githubusercontent.com/nothings/stb/2c980bb59875b0d32144a71867fbdebb2f77cd20/stb_image.h &&
